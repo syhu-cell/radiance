@@ -1,9 +1,9 @@
-# hc_read: vectorise the ported kernel
+# [dropped] hc_read: vectorise the ported kernel
 
-`r3d_hc_read.hip` came over from libhalo with a `sed` rename and was never tuned for gfx11.
-Its inner loop is element-at-a-time. Quantify the per-call cost at 40 layers first, then
-vectorise 8 bf16 per load.
+Measured properly: `hc_write` is only **~0.4 ms per step** (40 layers), and `hc_read` about
+1.9 ms including its synchronisation. Blind micro-optimisation of the elementwise loop was
+worth 0.2–0.4 ms — below noise.
 
-- measured: not isolated yet (profiles so far folded it into "everything else")
-- expected: low single digits of decode time
-- prerequisite: one `--profile-ops` run with prefill and decode separated
+Superseded by the fused `hc_write_read` row, which removes one launch per layer for +1.4%.
+
+If this is ever revisited, measure with a cached-prefix run so only decode is in the profile.

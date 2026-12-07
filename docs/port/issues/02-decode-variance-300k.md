@@ -1,13 +1,10 @@
-# 300K decode varies between runs (97–131 tok/s)
+# [resolved] 300K decode looked slow and variable
 
-Short and mid context decode is stable (179 / 181 / 169 tok/s), but three consecutive 300K
-runs produced 97.2, 105.8 and 130.9 tok/s on the same configuration. Either the streamed KV
-hit rate moves between runs, or there is scheduling jitter worth chasing.
+**Not jitter.** Sampling `/metrics` every 150 ms at 300K gave 19.56–21.73 ms per step — a 2 ms
+range, stable. The `decode_step_seconds_best` of 12.36 ms was the process-wide best from an
+earlier short-context request, not a 300K step.
 
-Plan:
-1. run 5× with `kv_stream_misses_total` and `decode_step_seconds_best` sampled before/after
-2. if variance stays >20%, correlate with `kv_stream_misses_total` delta per step
-3. only then decide whether it is a kernel problem
+The step was uniformly slow because the tiled `qsa_score` wastes 16× at `M = 2`. v6 (one
+warp per block) took 300K decode from 105 to **136–139 tok/s**.
 
-- expected: unknown; this is the only place a two-digit gain could still hide
-- cost: 5 × ~70 s prefill
+Remaining spread (136 vs 139) is run-to-run noise, not a defect.

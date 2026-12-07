@@ -8,17 +8,20 @@ Upstream ships this model's geometry for **RDNA4 only** (`libr4d`). RDNA3 has no
 core, so the FP8 path the `qwen4exp_fp8` arch plugin assumes needs software decode plus a
 handful of kernels the RDNA3 library did not have. This repo carries those kernels.
 
-| | Strata (previous stack) | **Radiance + these kernels** |
+| | Strata (previous stack, int8 KV) | **Radiance + these kernels** |
 |---|---:|---:|
-| 300K prefill | 3 573 tok/s | **4 429 tok/s** (+24%) |
-| 52K prefill | 3 946 tok/s | **6 494 tok/s** (+65%) |
-| 4K decode | 104–136 tok/s | **179 tok/s** (+32~72%) |
-| 300K decode | 104 tok/s | 97–106 tok/s (parity) |
-| VRAM | 24 GiB | **20.0 GiB** (−17%) |
+| 300K prefill | 3 764 tok/s | **5 636 tok/s** (+50%) |
+| 300K decode | 52.6 tok/s | **136–139 tok/s** (+160%) |
+| 136K decode | — | 163 tok/s |
+| 4K decode | — | 179 tok/s |
+| 27K prefill / decode | — | 7 040 / 181 tok/s |
+| VRAM | 24 GiB | **20.0 GiB** |
 | context | 327 680 | 327 680 |
 
-Measured on Ubuntu 24.04, kernel 6.8, ROCm 10.2, `gfx1100`; decode figures are engine-reported
-tokens/s, single stream, `num-speculative-tokens: 2`.
+Measured on Ubuntu 24.04, ROCm 10.2, `gfx1100`; decode figures are engine-reported tokens/s,
+single stream, `num-speculative-tokens: 2`. Strata figures come from the same container
+geometry with its own engine (`--kv int8`), so they are the honest same-basis comparison:
+with int8 KV Strata's decode is 52.6, not the 104 its q4_0 default reaches.
 
 ## What was missing
 
@@ -28,13 +31,14 @@ First load against a Qwen4-35B-A3B container fails with `no loaded kernel plugin
 | op | purpose | here |
 |---|---|---|
 | `hc_enter`, `hc_write` | gated residual (hyper-connection) entry/write | `r3dh_hc.hip` (hand-written) |
-| `qsa_score` | QSA indexer block score | `r3dh_hc.hip` (hand-written, WMMA) |
-| `hc_read`, `mtp_enter` | residual read-back, MTP entry | `r3d_hc_read.hip`, `r3d_mtp_enter.hip` (ported from libhalo) |
+| `qsa_score` | QSA indexer block score | `r3dh_hc.hip` (hand-written, four generations) |
+| `hc_read`, `hc_write_read` | residual read-back, fused write+read | `r3d_hc_read.hip` (ported from libhalo, fused path added) |
+| `mtp_enter` | MTP entry | `r3d_mtp_enter.hip` (ported from libhalo) |
 | `attn_*` with `block_size=4` | 4-token QSA pages | `r3d_attn_bs4_{decode,prefill}.hip` |
 | layout hooks | joined-E4M3 weight placement | `r3d_fp8_layout.cpp` |
 
 `r3d_rows.cpp` registers the rows and their constraint arrays; `CMakeLists.txt` adds the
-translation units.
+translation units. `hc_write_read` is now declared, so no environment bypass is needed.
 
 ### The `block_size=4` trick
 
@@ -49,95 +53,124 @@ A rename-include unit renames every exported symbol and includes the 16-token so
 
 Same source, two page geometries, two rows.
 
-### `qsa_score`: a 16× WMMA rewrite
+## `qsa_score`: four rewrites, 79.4 ms → 4.96 ms → 3× prefill
 
 The first hand-written version was numerically right and 200× off the memory bound: its
 `grid = (nb/16, M)` shape re-read the whole block table once per query row (128× redundancy),
 and each block did 16 MACs behind 20 shuffles. It ate **72% of prefill time** (79.4 ms a call
-against 21 MB of keys). The checked-in version tiles **16 queries × 16 blocks** per wave, stages
-q and k in LDS once, and issues `wmma_f32_16x16x16_bf16` per 16-wide k step:
+against 21 MB of keys).
 
-| | v1 (per-row) | v2 (per-thread) | **v3 (WMMA)** |
-|---|---:|---:|---:|
-| `qsa_score` per call | 79.4 ms | 47.8 ms | **4.96 ms** |
-| 300K prefill | 167 s | 150 s | **68–72 s** |
-| 300K prefill rate | 1 888 tok/s | 2 059 | **4 365–4 429** |
+| generation | idea | `qsa_score` per call | 300K prefill |
+|---|---|---:|---:|
+| v1 | per-row, shuffle reduce | 79.4 ms | 1 888 tok/s |
+| v2 | one thread per block, `uint4` loads | 47.8 ms | 2 059 tok/s |
+| v3 | wave tiles 16 queries × 16 blocks, WMMA | **4.96 ms** | 4 414 tok/s |
+| v4 | LDS row padding (+8 elements) against bank conflicts | — | 4 562 tok/s |
+| **v5** | 256 threads / 8 waves, 128 blocks per workgroup, q tile shared once | — | **5 667 tok/s** |
+| v6 | decode shape: one warp per block, grid collapses to warps | — | 5 636 tok/s |
+| v7 | two block tiles per wave | — | 5 650 tok/s (no gain, off by default) |
 
-Decode steps (`M < 16`) fall back to the per-thread form so a 16-row tile never computes rows
-nobody reads; a tile whose rows span two sequences falls back to a scalar path.
+Three things mattered, in this order:
+
+1. **Stop re-reading the block table.** v3's tiles cut the traffic from 13 GB to 246 MB a call.
+2. **Occupancy, not bandwidth.** After v4 removed the bank conflict the kernel was still
+   latency-bound: 32 threads and 20 KB of LDS per workgroup left ~3 waves resident per CU.
+   v5 made the workgroup *bigger* (256 threads, 128 blocks, 51 KB), so eight waves share one
+   staged q tile and the MMA latency is hidden. 4 562 → 5 667.
+3. **Separate shapes for prefill and decode.** Decode has `M = 2` rows and tens of thousands of
+   blocks; the tiled kernel wastes 16× there. v6 runs one warp per block, 9 400 warps in
+   flight, and fixed the long-context decode path (300K: 105 → 139 tok/s).
+
+Decode keeps its own kernel; `R3D_QSA_V1=1`, `R3D_QSA_V2=1`, `R3D_QSA_V4=1`, `R3D_QSA_V7=1`
+force the older forms for A/B work.
+
+## Fused `hc_write_read`
+
+The residual write and the following read are one op upstream (`hc_write_read`) but two
+launches here, so the server needed `RADIANCE_HC_WRITE_READ=0`. The fused row is now declared
+and used: the write lands inside the read pass (`h' = bf16(h + gjprev[c]·yprev[i])`, summed
+before the read's reduction), with a prologue kernel for shapes the fused kernel declines.
+
+Byte-identical output against the unfused path; **+1.4%** decode (the write alone was only
+~0.4 ms a step, less than first estimated). The real value is one fewer launch per layer and
+one fewer compatibility flag.
 
 ## Build
 
-Against a clean Radiance 2.6.0 tree, overlay this repo's `libr3d/` and `CMakeLists.txt`:
+Against a clean Radiance 2.6.0 tree, overlay this branch or clone it:
 
 ```bash
-cp -r radiance-r3d-gfx1100/libr3d/*        ../radiance/libr3d/
-cp    radiance-r3d-gfx1100/libr3d/CMakeLists.txt ../radiance/libr3d/
-
-cd ../radiance
+git clone -b gfx1100-port <this repo>
+cd radiance
 cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release -DRAD_GPU_TARGETS=gfx1100
 ninja -C build radiance_home/kernels/libr3d.so
 ```
 
-`libr3d` does not declare `hc_write_read`; both the server and `rad-kbench` need
-
-```bash
-export RADIANCE_HC_WRITE_READ=0
-```
+`docs/port/setup.sh` does the detection, build and config generation in one shot.
 
 ## Run
 
-`configs/qwen4-radiance.yaml` is the validated 320K streaming configuration:
+`docs/port/configs/qwen4-radiance.yaml` is the validated 320K streaming configuration. The
+short version:
 
 ```yaml
-server: {host: 0.0.0.0, port: 8080, log: info, api-key: <key>}
-memory: {gpu-headroom-mib: 512, host-headroom-mib: 2048}
-models:
-  qwen4-35b-a3b-iq4r:
-    model: /path/qwen4-35b-a3b-iq4r-v4.rad
-    tp: 1
-    kv-cache-dtype: i8
-    max-num-seqs: 2
-    max-model-len: 327680
-    num-speculative-tokens: 2       # 0/1/2/3/4 swept; 2 is the knee
-    kv-host-tokens: 344064
-    kv-resident: 65536              # 8192..131072 swept; 65536 is the knee
-    ngram-placement: disk=/path/to/ngram   # the 19 GiB PLE table must stay on disk
+kv-cache-dtype: i8
+max-model-len: 327680
+num-speculative-tokens: 2        # 0/1/2/3/4 swept; 2 is the knee
+kv-host-tokens: 344064
+kv-resident: 65536               # 8192..131072 swept; 65536 is the knee
+ngram-placement: disk=/path/to/ngram   # the 19 GiB PLE table must stay on disk
 ```
 
 Three knobs actually move the needle — `num-speculative-tokens: 2` (+30% decode),
 `kv-resident: 65536` (+7~18% long-context decode), and keeping the PLE table on disk.
-Everything else (`max-num-seqs`, `max-num-batched-tokens`, `gpu-headroom-mib`, `placement`)
-lands inside ±10% single-run noise.
+Everything else (`max-num-seqs`, `max-num-batched-tokens`, `gpu-headroom-mib`, `placement`,
+`prefix-cache-mib`) lands inside ±10% single-run noise and is not worth changing.
+
+The service runs as a systemd unit in production:
+
+```ini
+Environment=RADIANCE_HC_WRITE_READ=1        # the fused row is declared now
+ExecStart=/path/build/bin/radiance --config /path/qwen4-radiance.yaml
+```
 
 ## Reproduce the numbers
 
 ```bash
-python3 scripts/bench_decode.py    # 4K/12K/52K decode, engine-logged tokens/s
-python3 scripts/bench_context.py   # 52K/300K prefill + decode
-python3 scripts/ring_sweep.py 65536   # restart with a given kv-resident and time it
+python3 docs/port/scripts/bench_decode.py     # 4K/12K/52K decode
+python3 docs/port/scripts/bench_context.py    # 52K/300K prefill
 ```
 
-For per-op timing, add `profile-ops: true` to the model block and set
-`RADIANCE_PROFILE_EVERY=4` (use 4, not 1 — a 300K prefill under `EVERY=1` has been observed to
-fault the GPU). `RADIANCE_KV_STAGE_TRACE=1` prints one line per stage pass with bytes moved
-against live history; `debug-graph: true` prints, per band, why each row was rejected.
+Per-op timing: add `profile-ops: true` and run with `RADIANCE_PROFILE_EVERY=4`. Use 4, not 1 —
+a 300K prefill under `EVERY=1` has been observed to fault the GPU. `RADIANCE_KV_STAGE_TRACE=1`
+prints one line per KV stage pass with bytes moved against live history.
 
 ## Known limitations
 
 - **RDNA3 has no FP8 WMMA.** Weights are decoded in software; no FP8 KV either
   (`kv-cache-dtype: fp8` is refused by the arch plugin for this model).
-- **`i6r`/`i4r` KV has no RDNA3 attention kernel yet** — the graph builds, 66 bands resolve to
-  nothing. This is a memory/context lever, not a speed one: prefill does not change with KV
-  width (measured: Strata int8 3 764 vs q4_0 3 573 tok/s).
-- **`qsa_score` still has an LDS bank conflict** (`q_sh` row pitch 1024 B ≡ 0 mod 32 banks →
-  sixteen lanes hit one bank). Worth an estimated 5–8% prefill.
-- **300K decode varies** between runs (97–131 tok/s) while short-context decode is stable;
-  cause not yet isolated.
+- **`i6r`/`i4r` KV has no RDNA3 attention kernel.** The graph builds and 66 bands resolve to
+  nothing. This is a **capacity** lever, not a speed one: measured, KV width does not change
+  prefill (Strata int8 3 764 vs q4_0 3 573 at 308K), and in the decode step only ~1.4 ms of
+  14.7 ms touches KV bytes, so i4r is worth 2–3% at most. It would roughly halve the mirror
+  and allow ~600K context or a much larger ring.
+- **Quality:** `i8` KV is documented as near-lossless; `i4r` is visibly lossier (16 levels,
+  even with the Hadamard rotation) and has no measured quality number for this model.
+- **Remaining prefill headroom is the attention kernel**, not the indexer: after v5,
+  `qsa_score` is ~1/8 of prefill, the rest is `attn_paged_gate_had_quant`, GEMMs and staging.
+- **GEMMs run at ~27% of the memory roofline** (7.5 ms of a 14.7 ms step is weight bandwidth).
+  Closing that needs a new MoE GEMM schedule, not a parameter.
 
 ## Roadmap
 
 Tracked on a GitHub project board: <https://github.com/users/hushiyang111-lang/projects/2>
+
+| item | state |
+|---|---|
+| `qsa_score` bank conflict (issue 01) | **fixed** — v4 padding, then v5 occupancy |
+| 300K decode variance (issue 02) | **resolved** — no jitter; the step was uniformly slow because of the tiled decode shape, fixed by v6 |
+| `hc_read` vectorisation (issue 03) | **dropped** — the write is only ~0.4 ms a step; fused row covers the launch cost instead |
+| `i6r`/`i4r` KV kernels (issue 04) | open — capacity only (2–3% speed) |
 
 ## License
 
@@ -150,7 +183,9 @@ keep their own licenses. Upstream: <https://codeberg.org/StillDeadcode/radiance>
 
 这个仓库是把 [Radiance](https://codeberg.org/StillDeadcode/radiance) 2.6.0 移植到 **RDNA3
 （gfx1100，RX 7900 XTX）** 上跑 **Qwen4-35B-A3B 320K** 的那部分代码：补了 3 个算子族、
-94 个调用点，并把 `qsa_score` 从朴素实现重写成 WMMA 分块（单次 79.4 ms → 4.96 ms）。
+94 个调用点，并把索引器 `qsa_score` 重写了四代（单次 79.4 ms → 4.96 ms，预填再涨 3 倍）。
 
-实测：300K 预填 **4 429 tok/s**、52K 预填 **6 494 tok/s**、4K 解码 **179 tok/s**，显存
-20.0 GiB。配置、压测脚本、移植与调优记录都在 `configs/`、`scripts/`、`docs/`。
+最新实测：300K 预填 **5 636 tok/s**、300K 解码 **136–139 tok/s**、136K 解码 163、4K 解码
+179，显存 20.0 GiB。同口径（int8 KV）下 Strata 是 3 764 / 52.6。
+
+`hc_write_read` 已经融合并注册，服务不再需要 `RADIANCE_HC_WRITE_READ=0` 这个绕过。

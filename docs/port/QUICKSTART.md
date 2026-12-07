@@ -74,10 +74,12 @@ until you have a baseline.
 ## 5. Run
 
 ```bash
-export RADIANCE_HC_WRITE_READ=0      # required: libr3d does not declare the fused pair
 export RADIANCE_API_KEY=<your key>   # optional; omit the api-key-env line to serve open
 ./build/bin/radiance --config ./qwen4.yaml
 ```
+
+`hc_write_read` is declared on this branch (the fused row), so no `RADIANCE_HC_WRITE_READ=0`
+workaround is needed. Setting it to `0` still works and forces the two-launch path.
 
 First start loads in ~45 s and prints a memory plan, then:
 
@@ -101,14 +103,15 @@ A working build answers `4`. Throughput on one RX 7900 XTX, 320K config:
 | context | prefill | decode |
 |---:|---:|---:|
 | 4K | — | 179 tok/s |
-| 52K | 6 494 tok/s | 169 tok/s |
-| 301K | 4 429 tok/s | 97–106 tok/s |
+| 27K | 7 040 tok/s | 181 tok/s |
+| 136K | 6 430 tok/s | 163 tok/s |
+| 301K | 5 636 tok/s | 136–139 tok/s |
 
 ## 6. When it does not work
 
 | symptom | cause | fix |
 |---|---|---|
-| `no kernel plugin declares op 'hc_write_read'` | env var missing | `export RADIANCE_HC_WRITE_READ=0` |
+| `no kernel plugin declares op 'hc_write_read'` | you are on upstream `main`, where `libr3d` never declared it | clone `gfx1100-port`, or `export RADIANCE_HC_WRITE_READ=0` to fall back to two launches |
 | `attn_paged ... -> head_dim == 128; kv_dtype in {fp8_e4m3}; block_size == 16` | the 4-token page rows are not registered | you are on upstream `main`, not `gfx1100-port` |
 | `kv_dtype=i4r ... 66 device band(s) resolved to no kernel` | no RDNA3 kernel for i4r/i6r KV | use `kv-cache-dtype: i8` |
 | loads, then 300K decode falls to ~90 tok/s with RAM exhausted | PLE table in RAM | `ngram-placement: disk=/...` |

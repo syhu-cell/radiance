@@ -437,6 +437,7 @@ __global__ void qsa_score_kernel_v5(const uint16_t* __restrict__ q, long long q_
     }
 }
 
+
 /* v2: one thread per (query row, block). The whole dot of one block lives in one lane,
  * so no wave reduction is needed, and a page key is read with 16-byte loads. The
  * page id is read once and the same key vector serves every head, as ref_qsa_score. */
@@ -449,6 +450,194 @@ __device__ __forceinline__ float qsa_dot8_bf16(const uint4& a, const uint4& b) {
          + bf2f((uint16_t)(a.z >> 16))      * bf2f((uint16_t)(b.z >> 16))
          + bf2f((uint16_t)(a.w & 0xffffu)) * bf2f((uint16_t)(b.w & 0xffffu))
          + bf2f((uint16_t)(a.w >> 16))      * bf2f((uint16_t)(b.w >> 16));
+}
+
+/* ------------------------------------------------------------------ qsa_score v6 (decode)
+ *
+ * A decode step hands this op one row per sequence against the whole block table, so the live
+ * work is (rows x blocks) and the per-thread form leaves the card idle: a few hundred workgroups,
+ * each thread walking sixteen 16-byte loads in a chain. v6 turns the shape around: a warp owns one
+ * block, its 32 lanes split the heads*n elements sixteen apiece (one head a lane group of eight),
+ * and five shuffles close the four head dots. The grid is then (blocks/8, rows) warps deep, which
+ * is what the card wants at 75k blocks.
+ */
+constexpr int kQsaV6Warps = 8;
+
+__global__ void qsa_score_kernel_v6(const uint16_t* __restrict__ q, long long q_rs,
+                                    const uint16_t* __restrict__ bk, long long pg_rs,
+                                    const int* __restrict__ bt, long long bt_rs, long long bt_cs,
+                                    const int* __restrict__ cu, const int* __restrict__ nc,
+                                    float* __restrict__ o, long long o_rs,
+                                    long long M, long long nb, int n, int heads,
+                                    long long n_seq, float rn) {
+    const long long m = blockIdx.y;
+    if (m >= M) return;
+
+    __shared__ int s_seq;
+    if (threadIdx.x == 0) s_seq = qsa_seq_of(cu, (int)n_seq, m);
+    __syncthreads();
+    const int s = s_seq;
+    if (s < 0) return;
+
+    long long nbs = nc[s];
+    if (nbs > nb) nbs = nb;
+
+    const int lane = threadIdx.x & 31;
+    const int warp = threadIdx.x >> 5;
+    const long long b = (long long)blockIdx.x * kQsaV6Warps + warp;
+    if (b >= nbs) return;
+
+    const int pg = bt[s * bt_rs + b * bt_cs];
+    if (pg < 0) { if (lane == 0) o[m * o_rs + b] = -INFINITY; return; }
+
+    /* lane l covers elements [16l, 16l + 16) of the heads*n space; n is a multiple of 128, so a
+     * lane's sixteen lie inside head l / (n / 16). */
+    const int per = n / 16;                 /* lanes a head spans */
+    const int h = lane / per;               /* the head this lane contributes to */
+    const int off = (lane % per) * 16;      /* its sixteen elements inside that head */
+    const uint16_t* kp = bk + (long long)pg * pg_rs;
+    const uint16_t* qp = q + m * q_rs + (long long)h * n + off;
+    float d = 0.0f;
+    if (((q_rs & 7) == 0) && ((pg_rs & 7) == 0) && ((off & 7) == 0)) {
+        const uint4 a0 = *reinterpret_cast<const uint4*>(qp);
+        const uint4 b0 = *reinterpret_cast<const uint4*>(kp + off);
+        const uint4 a1 = *reinterpret_cast<const uint4*>(qp + 8);
+        const uint4 b1 = *reinterpret_cast<const uint4*>(kp + off + 8);
+        d = qsa_dot8_bf16(a0, b0) + qsa_dot8_bf16(a1, b1);
+    } else {
+        for (int i = 0; i < 16; ++i) d += bf2f(qp[i]) * bf2f(kp[off + i]);
+    }
+    /* Close the head inside its lane group (per lanes), then the heads over the warp. Every
+     * lane of a group ends with that head's full dot, so the cross-group sum counts each head
+     * `per` times and the store divides it back out. */
+    for (int mask = 1; mask < per; mask <<= 1) d += __shfl_xor(d, mask);
+    float rf = fmaxf(d, 0.0f);
+    for (int mask = per; mask < 32; mask <<= 1) rf += __shfl_xor(rf, mask);
+    if (lane == 0) o[m * o_rs + b] = rf / ((float)per * rn);
+}
+
+
+/* ------------------------------------------------------------------ qsa_score v7
+ *
+ * v5 stages the query tile once for 128 blocks. v7 doubles the blocks a workgroup owns (two
+ * 16-block tiles per wave) without growing LDS: the key buffer is reused, one round a tile, so
+ * the query tile is staged once for 256 blocks and the grid halves again.
+ */
+constexpr int kQsaV7Tiles = 2;                      /* 16-block tiles a wave walks */
+constexpr int kQsaV7Cols  = kQsaV5Waves * 16 * kQsaV7Tiles;
+
+__global__ void qsa_score_kernel_v7(const uint16_t* __restrict__ q, long long q_rs,
+                                    const uint16_t* __restrict__ bk, long long pg_rs,
+                                    const int* __restrict__ bt, long long bt_rs, long long bt_cs,
+                                    const int* __restrict__ cu, const int* __restrict__ nc,
+                                    float* __restrict__ o, long long o_rs,
+                                    long long M, long long nb, int n, int heads,
+                                    long long n_seq, float rn) {
+    extern __shared__ __bf16 sh[];
+    const int qn   = heads * n;
+    const int qpit = qn + kQsaPad;
+    const int kpit = n + kQsaPad;
+    __bf16* q_sh = sh;                                      /* kQsaV3Rows * qpit */
+    __bf16* k_sh = sh + (long long)kQsaV3Rows * qpit;       /* 128 * kpit (reused a round) */
+
+    const int tid  = threadIdx.x;
+    const int lane = tid & 31;
+    const int wave = tid >> 5;
+    const long long m0 = (long long)blockIdx.y * kQsaV3Rows;
+    const long long b0 = (long long)blockIdx.x * kQsaV7Cols;
+
+    __shared__ int s_row[kQsaV3Rows];
+    __shared__ int nbs_row[kQsaV3Rows];
+    __shared__ int pg_col[kQsaV5Cols];
+
+    if (tid == 0) {
+        for (int r = 0; r < kQsaV3Rows; ++r) {
+            const long long m = m0 + r;
+            const int sq = (m < M) ? qsa_seq_of(cu, (int)n_seq, m) : -1;
+            s_row[r] = sq;
+            long long nb_r = 0;
+            if (sq >= 0) { nb_r = nc[sq]; if (nb_r > nb) nb_r = nb; }
+            nbs_row[r] = (int)nb_r;
+        }
+    }
+    __syncthreads();
+
+    const int s0 = s_row[0];
+
+    /* stage the query rows once for both rounds */
+    {
+        const int chunks = qn / 8;
+        for (int r = 0; r < kQsaV3Rows; ++r) {
+            const long long m = m0 + r;
+            for (int t = tid; t < chunks; t += kQsaV5Threads) {
+                const int e0 = t * 8;
+                uint4 v;
+                if (m < M) v = *reinterpret_cast<const uint4*>(q + m * q_rs + e0);
+                else       v = make_uint4(0, 0, 0, 0);
+                *reinterpret_cast<uint4*>(q_sh + (long long)r * qpit + e0) = v;
+            }
+        }
+    }
+    __syncthreads();
+
+    const int prow = lane & 15;
+    const int pcol = lane & 15;
+    const int half = lane >> 4;
+    const int kchunks = n / 8;
+
+    for (int tile = 0; tile < kQsaV7Tiles; ++tile) {
+        const int col_base = wave * 16 * kQsaV7Tiles + tile * 16;
+        /* stage this wave's sixteen keys for the round into its slice */
+        for (int c = 0; c < 16; ++c) {
+            const long long b = b0 + col_base + c;
+            int pg = -1;
+            if (s0 >= 0 && b < (long long)nbs_row[0]) pg = bt[s0 * bt_rs + b * bt_cs];
+            pg_col[wave * 16 + c] = pg;
+            const __bf16* dst = k_sh + (long long)(wave * 16 + c) * kpit;
+            for (int t = lane; t < kchunks; t += 32) {
+                const int e0 = t * 8;
+                uint4 v;
+                if (pg >= 0) v = *reinterpret_cast<const uint4*>(bk + (long long)pg * pg_rs + e0);
+                else         v = make_uint4(0, 0, 0, 0);
+                *reinterpret_cast<uint4*>(const_cast<__bf16*>(dst) + e0) = v;
+            }
+        }
+        __syncthreads();
+
+        v8f acc[8];
+        for (int h = 0; h < heads && h < 8; ++h) {
+            v8f a = {0,0,0,0,0,0,0,0};
+            const __bf16* qrow = q_sh + (long long)prow * qpit + (long long)h * n;
+            const __bf16* krow = k_sh + (long long)(wave * 16 + pcol) * kpit;
+            for (int kt = 0; kt + 16 <= n; kt += 16) {
+                const v16bf fa = qsa_ld_frag(qrow + kt);
+                const v16bf fb = qsa_ld_frag(krow + kt);
+                a = halo::mma(fa, fb, a);
+            }
+            acc[h] = a;
+        }
+        for (int h = heads; h < 8; ++h) { for (int e = 0; e < 8; ++e) acc[h][e] = 0.0f; }
+
+        for (int e = 0; e < 8; ++e) {
+            const int r = 2 * e + half;
+            const long long m = m0 + r;
+            if (m >= M) continue;
+            const long long b = b0 + col_base + pcol;
+            if (b >= (long long)nbs_row[r]) continue;
+            float v;
+            if (s_row[r] != s0) {
+                v = qsa_v3_scalar_row(q, q_rs, bk, pg_rs, bt, bt_rs, bt_cs, m, s_row[r], b, n, heads, rn);
+            } else if (pg_col[wave * 16 + pcol] < 0) {
+                v = -INFINITY;
+            } else {
+                float sum = 0.0f;
+                for (int h = 0; h < heads && h < 8; ++h) sum += fmaxf(acc[h][e], 0.0f);
+                v = sum / rn;
+            }
+            o[m * o_rs + b] = v;
+        }
+        __syncthreads();      /* the key buffer is reused next round */
+    }
 }
 
 __global__ void qsa_score_kernel_v2(const uint16_t* __restrict__ q, long long q_rs,
@@ -577,8 +766,37 @@ extern "C" int r3dh_rad_qsa_score(const RadArgs* a, RadStream st) {
      * compute fifteen rows nobody reads, so the per-thread form owns that case. */
     const bool qsa_wmma = ((n % 16) == 0) && heads >= 1 && heads <= 8 && qsa_vec && !qsa_v2 &&
                           (M >= kQsaV3Rows);
+    /* A decode step (few rows, the whole block table) fills a warp a block. */
+    const int qsa_per = n / 16;
+    const bool qsa_dec = !qsa_wmma && !qsa_v2 && !qsa_v1 && qsa_vec &&
+                         ((n % 16) == 0) && heads >= 1 && heads <= 8 && (M < kQsaV3Rows) &&
+                         qsa_per >= 1 && (qsa_per & (qsa_per - 1)) == 0 && qsa_per * heads <= 32;
     const bool qsa_v5 = qsa_wmma && !std::getenv("R3D_QSA_V4");
-    if (qsa_v5) {
+    /* v7 measured 5650 against v5 5649 tok/s at 300K: the query tile is already amortised at
+     * 128 blocks a workgroup, so this stays opt-in. */
+    const bool qsa_v7 = qsa_v5 && std::getenv("R3D_QSA_V7");
+    if (qsa_v7) {
+    const size_t shb = (size_t)(kQsaV3Rows * (heads * n + kQsaPad) +
+                               kQsaV5Cols * (n + kQsaPad)) * sizeof(__bf16);
+    const unsigned gx = (unsigned)((nb + kQsaV7Cols - 1) / kQsaV7Cols);
+    const unsigned gy = (unsigned)((M + kQsaV3Rows - 1) / kQsaV3Rows);
+    qsa_score_kernel_v7<<<dim3(gx, gy), dim3(kQsaV5Threads), shb, (hipStream_t)st>>>(
+        (const uint16_t*)r3dh_p(q), q_rs,
+        (const uint16_t*)r3dh_p(bk), pg_rs,
+        (const int*)r3dh_p(bt), bt_rs, bt_cs,
+        (const int*)r3dh_p(cu), (const int*)r3dh_p(nc),
+        (float*)r3dh_wp(o), o_rs,
+        M, nb, (int)n, heads, n_seq, rn);
+    } else if (qsa_dec) {
+    const unsigned gx = (unsigned)((nb + kQsaV6Warps - 1) / kQsaV6Warps);
+    qsa_score_kernel_v6<<<dim3(gx, (unsigned)M), dim3(kQsaV6Warps * 32), 0, (hipStream_t)st>>>(
+        (const uint16_t*)r3dh_p(q), q_rs,
+        (const uint16_t*)r3dh_p(bk), pg_rs,
+        (const int*)r3dh_p(bt), bt_rs, bt_cs,
+        (const int*)r3dh_p(cu), (const int*)r3dh_p(nc),
+        (float*)r3dh_wp(o), o_rs,
+        M, nb, (int)n, heads, n_seq, rn);
+    } else if (qsa_v5) {
     const size_t shb = (size_t)(kQsaV3Rows * (heads * n + kQsaPad) +
                                kQsaV5Cols * (n + kQsaPad)) * sizeof(__bf16);
     const unsigned gx = (unsigned)((nb + kQsaV5Cols - 1) / kQsaV5Cols);

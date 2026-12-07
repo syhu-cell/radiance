@@ -1,12 +1,9 @@
-# qsa_score: remove the LDS bank conflict in the WMMA tile
+# [done] qsa_score: remove the LDS bank conflict in the WMMA tile
 
-`qsh` rows are staged at pitch `heads * n` bf16 = 1024 B for this geometry, which is
-`256 words ≡ 0 (mod 32 banks)`. Sixteen lanes therefore read sixteen different rows that
-all land in the same bank, so the fragment load serialises.
+**Resolved in v4 + v5.** The pitch padding removed the conflict (v3 4 414 → v4 4 562 tok/s),
+but the larger win came from occupancy: v5 made the workgroup 256 threads / 8 waves with 128
+blocks, sharing one staged q tile → 5 667 tok/s. The kernel is now latency-bound by design,
+not bank-bound.
 
-Fix: pad the row pitch by 4 elements (1032 B = 258 words ≡ 2 mod 32 → conflict free) and
-load each 16-wide fragment as four `uint2` reads (1032 is 8-byte aligned).
-
-- measured now: 4.96 ms a call at 300K, ~11% of prefill
-- target: 1~2 ms a call, prefill 68 s → ~60 s (4 900~5 200 tok/s)
-- validation: temperature=0 output must stay token-identical to the current kernel
+- `q_sh` row pitch was `heads * n` bf16 = 1024 B ≡ 0 (mod 32 banks); padded to +8 elements.
+- v5 keeps the padded layout and stages q once per 128 blocks.
