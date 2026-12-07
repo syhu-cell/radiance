@@ -12,6 +12,8 @@ Branch layout:
 | path | contents |
 |---|---|
 | `libr3d/` | the 12 touched/new kernel sources (everything else is upstream) |
+| `docs/port/QUICKSTART.md` | step-by-step setup, prerequisites, troubleshooting table |
+| `docs/port/setup.sh` | one-shot: detect card, build libr3d, generate a config |
 | `docs/port/README.md` | overview, results, build and run instructions |
 | `docs/port/PATCHES.md` | per-file change list |
 | `docs/port/PORTING-AND-TUNING.md` | full porting and tuning log |
