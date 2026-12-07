@@ -23,6 +23,26 @@ single stream, `num-speculative-tokens: 2`. Strata figures come from the same co
 geometry with its own engine (`--kv int8`), so they are the honest same-basis comparison:
 with int8 KV Strata's decode is 52.6, not the 104 its q4_0 default reaches.
 
+## Provenance
+
+This is a derivative of **Radiance 2.6.0**, cloned from
+<https://codeberg.org/StillDeadcode/radiance> at commit `9daa52a9`
+("docs: bring README, spec.md, and docs/ up to date with 2.6.0", 2026-12-06), which is the
+tree of upstream tag **v2.6.0** (annotated tag `990440fd`, commit `63965a4e`, 2026-12-05).
+
+| item | value |
+|---|---|
+| project | Radiance — inference server for AMD GPUs, C++20 + HIP |
+| upstream | <https://codeberg.org/StillDeadcode/radiance> (Codeberg, not GitHub) |
+| version | 2.6.0 |
+| base commit | `9daa52a9` |
+| licence | Apache-2.0 — `LICENSE` and `NOTICE` are upstream's, unchanged |
+| copyright | Deadcode and the radiance contributors |
+| changes | `libr3d/` (12 files) and `docs/port/` only; the rest is upstream verbatim |
+
+No upstream commit is modified in place: `main` carries the tree exactly as published, and the
+port lives on this branch, so `git diff main..gfx1100-port` is the complete change set.
+
 ## What was missing
 
 First load against a Qwen4-35B-A3B container fails with `no loaded kernel plugin declares op

@@ -1,5 +1,7 @@
 > **This branch is the RDNA3 (gfx1100) port.** The tree is upstream Radiance 2.6.0 with the
 > RDNA3 kernels filled in — everything outside `libr3d/` and `docs/port/` is unchanged.
+> **Cloned from** [codeberg.org/StillDeadcode/radiance](https://codeberg.org/StillDeadcode/radiance) at commit `9daa52a9` — upstream **v2.6.0** (tag commit `63965a4e`, 2026-12-05), Apache-2.0, (c) Deadcode and the radiance contributors. `main` is that tree unmodified; this branch is it plus the RDNA3 port.
+>
 > Start at **[docs/port/README.md](docs/port/README.md)** for what changed, how to build and the
 > measured numbers, or **[docs/port/QUICKSTART.md](docs/port/QUICKSTART.md)** to go from zero.
 > Upstream (RDNA4 default) is the `main` branch; the original README follows below.
