@@ -43,6 +43,14 @@ endif()
 # only, like an out-of-tree plugin.
 
 set(R3D_UNITS
+  # The gated residual (hyper-connection): hc_enter for now; hc_read/write next.
+  "r3dh_hc|"
+  # Ported from libhalo: the gated residual's read gate and the MTP head entry.
+  "r3d_hc_read|"
+  "r3d_mtp_enter|"
+  # The h256 attention body at a 4-token KV page (Qwen4-Exp QSA), decode and prefill.
+  "r3d_attn_bs4_decode|"
+  "r3d_attn_bs4_prefill|"
   # RDNA3-specific rmsnorm_quant_fp8 (wave32 e4m3x2_pack).
   "r3d_model_bf16|"
   # A weight's leading bytes read into the on-die cache beside a collective; writes nothing.
@@ -207,7 +215,7 @@ list(APPEND R3D_SRC
 # The host sources are declaration only: the row table and the operand descriptions. They are pure
 # host C++ that includes neither r3d.h nor hip_runtime.h, so the tables compile and can be inspected
 # without ROCm. On gfx1100 the dense and routed IQR rows add their reversible host weight layouts.
-set(R3D_DECLARATION r3d_rows.cpp r3d_shapes.cpp r3d_fuse.cpp r3dh_moe_w4_layout.cpp r3dh_i8_layout.cpp r3dh_w2a8_layout.cpp)
+set(R3D_DECLARATION r3d_rows.cpp r3d_shapes.cpp r3d_fuse.cpp r3dh_moe_w4_layout.cpp r3dh_i8_layout.cpp r3dh_w2a8_layout.cpp r3d_fp8_layout.cpp)
 if("gfx1100" IN_LIST R3D_GPU_TARGETS)
   list(APPEND R3D_SRC ${CMAKE_CURRENT_SOURCE_DIR}/r3d_gemm_iqr.hip)
   list(APPEND R3D_SRC "${CMAKE_CURRENT_SOURCE_DIR}/r3dh_moe_iqr.hip")

@@ -1048,6 +1048,10 @@ static const RadConstraint cAttnDecodeH256G8I8[] = {
     C_EQ("window", 0), C_EQ("head_dim", 256), C_EQ("gqa", 8), C_EQ("block_size", 16),
     C_GE("causal", 0), C_LE("q_len", 8), C_IN("q_dtype", "bf16"), C_IN("kv_dtype", "i8"),
 };
+static const RadConstraint cAttnDecodeH256G8I8Bs4[] = {
+    C_EQ("window", 0), C_EQ("head_dim", 256), C_EQ("gqa", 8), C_EQ("block_size", 4),
+    C_GE("causal", 0), C_LE("q_len", 8), C_IN("q_dtype", "bf16"), C_IN("kv_dtype", "i8"),
+};
 /* attn_prefill_h256_gqa{6,8}_i8: libhalo's cAttnPrefillI8 and cAttnPrefillH256G8I8: causal, no q_len bound. */
 static const RadConstraint cAttnPrefillH256G6I8[] = {
     C_EQ("window", 0), C_EQ("head_dim", 256), C_EQ("gqa", 6), C_EQ("block_size", 16),
@@ -1057,12 +1061,24 @@ static const RadConstraint cAttnPrefillH256G8I8[] = {
     C_EQ("window", 0), C_EQ("head_dim", 256), C_EQ("gqa", 8), C_EQ("block_size", 16),
     C_EQ("causal", 1), C_IN("q_dtype", "bf16"), C_IN("kv_dtype", "i8"),
 };
+static const RadConstraint cAttnPrefillH256G8I8Bs4[] = {
+    C_EQ("window", 0), C_EQ("head_dim", 256), C_EQ("gqa", 8), C_EQ("block_size", 4),
+    C_EQ("causal", 1), C_IN("q_dtype", "bf16"), C_IN("kv_dtype", "i8"),
+};
 static const RadConstraint cAttnPrefillH256G8Bf16[] = {
     C_EQ("window", 0), C_EQ("head_dim", 256), C_EQ("gqa", 8), C_EQ("block_size", 16),
     C_EQ("causal", 1), C_IN("q_dtype", "bf16"), C_IN("kv_dtype", "bf16"),
 };
+static const RadConstraint cAttnPrefillH256G8Bf16Bs4[] = {
+    C_EQ("window", 0), C_EQ("head_dim", 256), C_EQ("gqa", 8), C_EQ("block_size", 4),
+    C_EQ("causal", 1), C_IN("q_dtype", "bf16"), C_IN("kv_dtype", "bf16"),
+};
 static const RadConstraint cAttnDecodeH256G8Bf16[] = {
     C_EQ("window", 0), C_EQ("head_dim", 256), C_EQ("gqa", 8), C_EQ("block_size", 16),
+    C_GE("causal", 0), C_LE("q_len", 8), C_IN("q_dtype", "bf16"), C_IN("kv_dtype", "bf16"),
+};
+static const RadConstraint cAttnDecodeH256G8Bf16Bs4[] = {
+    C_EQ("window", 0), C_EQ("head_dim", 256), C_EQ("gqa", 8), C_EQ("block_size", 4),
     C_GE("causal", 0), C_LE("q_len", 8), C_IN("q_dtype", "bf16"), C_IN("kv_dtype", "bf16"),
 };
 static const RadConstraint cAttnPrefillH256G6Bf16[] = {
@@ -1124,6 +1140,11 @@ static const RadConstraint cAttnDecodeGhqH256G6I8[] = {
 };
 static const RadConstraint cAttnDecodeGhqH256G8I8[] = {
     C_EQ("window", 0), C_EQ("head_dim", 256), C_EQ("gqa", 8), C_EQ("block_size", 16),
+    C_GE("causal", 0), C_LE("q_len", 8), C_IN("q_dtype", "bf16"), C_IN("kv_dtype", "i8"),
+    C_EQ("group", 128), C_IN("act", "sigmoid"),
+};
+static const RadConstraint cAttnDecodeGhqH256G8I8Bs4[] = {
+    C_EQ("window", 0), C_EQ("head_dim", 256), C_EQ("gqa", 8), C_EQ("block_size", 4),
     C_GE("causal", 0), C_LE("q_len", 8), C_IN("q_dtype", "bf16"), C_IN("kv_dtype", "i8"),
     C_EQ("group", 128), C_IN("act", "sigmoid"),
 };
@@ -1530,6 +1551,33 @@ int  r3dh_rad_ar_ln_had_quant_i8(const RadArgs*, RadStream);
 int  r3dh_rad_ar_rmsnorm_quant_fp8(const RadArgs*, RadStream);
 int  r3dh_rad_ar_rmsnorm_had_quant_i8g(const RadArgs*, RadStream);
 int  r3dh_rad_ar_hc_write(const RadArgs*, RadStream);
+int  r3dh_rad_hc_enter(const RadArgs*, RadStream);   /* probe: RDNA3 gated residual entry */
+int  bs4_r3d_rad_attn_decode_h256_gqa8_i8(const RadArgs*, RadStream);
+int64_t bs4_r3d_rad_attn_decode_h256_gqa8_i8_scratch(const RadArgs*);
+int  bs4_r3d_rad_attn_decode_h256_gqa8_bf16(const RadArgs*, RadStream);
+int64_t bs4_r3d_rad_attn_decode_h256_gqa8_bf16_scratch(const RadArgs*);
+int  bs4_r3d_rad_attn_prefill_h256_gqa8_i8(const RadArgs*, RadStream);
+int64_t bs4_r3d_rad_attn_prefill_h256_gqa8_i8_scratch(const RadArgs*);
+int  bs4_r3d_rad_attn_prefill_h256_gqa8_bf16(const RadArgs*, RadStream);
+int64_t bs4_r3d_rad_attn_prefill_h256_gqa8_bf16_scratch(const RadArgs*);
+int  bs4_r3d_rad_attn_decode_ghq_h256_gqa8_i8(const RadArgs*, RadStream);
+int64_t bs4_r3d_rad_attn_decode_ghq_h256_gqa8_i8_scratch(const RadArgs*);
+int  r3dh_rad_hc_write(const RadArgs*, RadStream);   /* probe: gated residual write half */
+int  r3dh_rad_hc_read(const RadArgs*, RadStream);
+int  r3dh_rad_hc_write_read(const RadArgs*, RadStream);
+int64_t r3dh_rad_hc_read_scratch(const RadArgs*);
+int  r3dh_rad_mtp_enter(const RadArgs*, RadStream);
+int64_t r3dh_rad_mtp_enter_scratch(const RadArgs*);
+extern "C" int r3d_rad_layout_hc_e4m3(const RadParam*, int, int, const RadEncoding*, const int*,
+                                      const RadTensor*, int, RadLayout*);
+extern "C" int r3d_rad_relayout_hc_e4m3(const RadParam*, int, int, const RadEncoding*, const int*,
+                                        const RadTensor*, int, void*, int64_t);
+extern "C" int r3d_rad_layout_mtp_e4m3(const RadParam*, int, int, const RadEncoding*, const int*,
+                                       const RadTensor*, int, RadLayout*);
+extern "C" int r3d_rad_relayout_mtp_e4m3(const RadParam*, int, int, const RadEncoding*, const int*,
+                                         const RadTensor*, int, void*, int64_t);
+int  r3dh_rad_hc_read(const RadArgs*, RadStream);   /* probe */
+int  r3dh_rad_qsa_score(const RadArgs*, RadStream);  /* probe: QSA indexer score */
 int  r3dh_rad_ar_hc_wide_init(const RadParam*, int, int rank, int world, void** out);
 int  r3dh_rad_ar_hc_write_4rank(const RadArgs*, RadStream);
 int  r3dh_rad_ar_gather_hc_write(const RadArgs*, RadStream);
@@ -1552,6 +1600,37 @@ extern "C" int r3d_fuse_ar_gather_hc_write(const RadParam*, int, uint64_t, int, 
 #define D_5 "paged causal attention, query-tiled (prefill / chunked prefill)"
 #define D_6 "all-reduce (sum), one-shot push over P2P IPC scratch, per-block handshake"
 #define D_7 "bf16 query, bf16 kv cache, bf16 out, f16 partials"
+
+/* --- the gated residual, RDNA3 implementation --- */
+/* The indexer's score: n a multiple of 32 up to 256, at most 8 heads, any block count and any M. */
+static const RadConstraint cR3dQsaScore[] = {
+    C_DIV("n", 32), C_GE("n", 32), C_LE("n", 256), C_GE("heads", 1), C_LE("heads", 8),
+    C_GE("blocks", 1), C_IN("dtype", "bf16"),
+};
+
+
+static const RadConstraint cR3dHcReadBf16[] = {
+    C_GE("M", 1), C_DIV("n", 128), C_LE("n", 7552), C_GE("hc", 2), C_LE("hc", 4),
+    C_GE("lowrank", 1), C_LE("group", 128), C_LE("inject", 1), C_IN("dtype", "bf16"),
+    C_IN("mix", "bf16"),
+};
+static const RadConstraint cR3dHcReadE4m3[] = {
+    C_GE("M", 1), C_DIV("n", 512), C_LE("n", 7552), C_GE("hc", 2), C_LE("hc", 4),
+    C_DIV("lowrank", 64), C_LE("lowrank", 512), C_LE("group", 128), C_LE("inject", 1),
+    C_IN("dtype", "bf16"), C_IN("mix", "e4m3"),
+};
+static const RadConstraint cR3dMtpEnterBf16[] = {
+    C_GE("M", 1), C_DIV("n", 128), C_LE("n", 5734), C_GE("hc", 2), C_LE("hc", 4),
+    C_IN("dtype", "bf16"), C_IN("fc", "bf16"),
+};
+static const RadConstraint cR3dMtpEnterE4m3[] = {
+    C_GE("M", 1), C_DIV("n", 128), C_LE("n", 5734), C_GE("hc", 2), C_LE("hc", 4),
+    C_IN("dtype", "bf16"), C_IN("fc", "e4m3"),
+};
+
+static const RadConstraint cR3dHcPlain[] = {
+    C_GE("M", 1), C_GE("n", 1), C_GE("hc", 2), C_LE("hc", 8), C_IN("dtype", "bf16"),
+};
 
 static const RadKernelInfo kKernels[] = {
 #ifdef R3D_DENSE_IQR
@@ -2220,6 +2299,11 @@ ROW_DEV_NOTUNE("attn_decode_h256_gqa8_i8", "attn_paged", "attn",
     "head_dim 256, 8 queries per kv head, paged block 16, q_len*gqa <= 64 (q_len <= 8), no window; the same body as attn_decode_h256_gqa6_i8 at gqa 8",
     D_3,
     R3D_PRIO_ATTN_DECODE, cAttnDecodeH256G8I8, r3d_rad_attn_decode_h256_gqa8_i8, r3d_rad_attn_decode_h256_gqa8_i8_scratch, nullptr, nullptr, r3d_shape_attn_paged_i8),
+ROW_DEV_NOTUNE("attn_decode_h256_gqa8_i8_bs4", "attn_paged", "attn",
+    "paged attention, causal or not, split-KV (decode / speculative verify / draft block)",
+    "head_dim 256, 8 queries per kv head, paged block 4, q_len*gqa <= 64 (q_len <= 8), no window; the same body as attn_decode_h256_gqa6_i8 at gqa 8",
+    D_3,
+    R3D_PRIO_ATTN_DECODE, cAttnDecodeH256G8I8Bs4, bs4_r3d_rad_attn_decode_h256_gqa8_i8, bs4_r3d_rad_attn_decode_h256_gqa8_i8_scratch, nullptr, nullptr, r3d_shape_attn_paged_i8),
 
 ROW_DEV_NOTUNE("attn_prefill_h256_gqa6_i8", "attn_paged", "attn",
     D_5,
@@ -2232,18 +2316,33 @@ ROW_DEV_NOTUNE("attn_prefill_h256_gqa8_i8", "attn_paged", "attn",
     "head_dim 256, 8 queries per kv head, paged block 16, varlen; the same body as attn_prefill_h256_gqa6_i8 at gqa 8",
     "bf16 query, i8 kv cache (int8 K and V, one f16 scale each per token and head), bf16 out",
     R3D_PRIO_ATTN_PREFILL, cAttnPrefillH256G8I8, r3d_rad_attn_prefill_h256_gqa8_i8, r3d_rad_attn_prefill_h256_gqa8_i8_scratch, nullptr, nullptr, r3d_shape_attn_paged_i8),
+ROW_DEV_NOTUNE("attn_prefill_h256_gqa8_i8_bs4", "attn_paged", "attn",
+    D_5,
+    "head_dim 256, 8 queries per kv head, paged block 4, varlen; the same body as attn_prefill_h256_gqa6_i8 at gqa 8",
+    "bf16 query, i8 kv cache (int8 K and V, one f16 scale each per token and head), bf16 out",
+    R3D_PRIO_ATTN_PREFILL, cAttnPrefillH256G8I8Bs4, bs4_r3d_rad_attn_prefill_h256_gqa8_i8, bs4_r3d_rad_attn_prefill_h256_gqa8_i8_scratch, nullptr, nullptr, r3d_shape_attn_paged_i8),
 
 ROW_DEV_NOTUNE("attn_prefill_h256_gqa8_bf16kv", "attn_paged", "attn",
     D_5,
     "head_dim 256, 8 queries per kv head, paged block 16, varlen",
     "bf16 query, bf16 kv cache, bf16 out",
     R3D_PRIO_ATTN_PREFILL, cAttnPrefillH256G8Bf16, r3d_rad_attn_prefill_h256_gqa8_bf16, r3d_rad_attn_prefill_h256_gqa8_bf16_scratch, nullptr, nullptr, r3d_shape_attn_paged),
+ROW_DEV_NOTUNE("attn_prefill_h256_gqa8_bf16kv_bs4", "attn_paged", "attn",
+    D_5,
+    "head_dim 256, 8 queries per kv head, paged block 4, varlen",
+    "bf16 query, bf16 kv cache, bf16 out",
+    R3D_PRIO_ATTN_PREFILL, cAttnPrefillH256G8Bf16Bs4, bs4_r3d_rad_attn_prefill_h256_gqa8_bf16, bs4_r3d_rad_attn_prefill_h256_gqa8_bf16_scratch, nullptr, nullptr, r3d_shape_attn_paged),
 
 ROW_DEV_NOTUNE("attn_decode_h256_gqa8_bf16kv", "attn_paged", "attn",
     "paged attention, causal or not, split-KV (decode / speculative verify / draft block)",
     "head_dim 256, 8 queries per kv head, paged block 16, q_len*gqa <= 64, no window",
     D_7,
     R3D_PRIO_ATTN_DECODE, cAttnDecodeH256G8Bf16, r3d_rad_attn_decode_h256_gqa8_bf16, r3d_rad_attn_decode_h256_gqa8_bf16_scratch, nullptr, nullptr, r3d_shape_attn_paged),
+ROW_DEV_NOTUNE("attn_decode_h256_gqa8_bf16kv_bs4", "attn_paged", "attn",
+    "paged attention, causal or not, split-KV (decode / speculative verify / draft block)",
+    "head_dim 256, 8 queries per kv head, paged block 4, q_len*gqa <= 64, no window",
+    D_7,
+    R3D_PRIO_ATTN_DECODE, cAttnDecodeH256G8Bf16Bs4, bs4_r3d_rad_attn_decode_h256_gqa8_bf16, bs4_r3d_rad_attn_decode_h256_gqa8_bf16_scratch, nullptr, nullptr, r3d_shape_attn_paged),
 
 ROW_DEV_NOTUNE("attn_decode_h256_gqa2_i8", "attn_paged", "attn",
     "paged causal attention with a sliding window, split-KV (decode / verify)",
@@ -2360,6 +2459,11 @@ ROW_DEV_NOTUNE("attn_decode_ghq_h256_gqa8_i8", "attn_paged_gate_had_quant", "att
     "attn_decode_h256_gqa8_i8's geometry; gate_had_quant_i8g over the merged (token, head) rows: sigmoid only, group 128, the gate 16-byte aligned with a pitch of 8, the codes 8-byte aligned",
     "bf16 query, i8 kv cache (int8 K and V, one f16 scale each per token and head), bf16 gated out, int8 codes of its width-128 Hadamard with an f32 scale per 128 columns",
     R3D_PRIO_ATTN_DECODE, cAttnDecodeGhqH256G8I8, r3d_rad_attn_decode_ghq_h256_gqa8_i8, r3d_rad_attn_decode_ghq_h256_gqa8_i8_scratch, nullptr, nullptr, r3d_shape_attn_paged_ghq_i8),
+ROW_DEV_NOTUNE("attn_decode_ghq_h256_gqa8_i8_bs4", "attn_paged_gate_had_quant", "attn",
+    "paged split-KV decode attention with the output gate and the rotated int8 quantiser in the merge",
+    "attn_decode_h256_gqa8_i8's geometry; gate_had_quant_i8g over the merged (token, head) rows: sigmoid only, group 128, the gate 16-byte aligned with a pitch of 8, the codes 8-byte aligned",
+    "bf16 query, i8 kv cache (int8 K and V, one f16 scale each per token and head), bf16 gated out, int8 codes of its width-128 Hadamard with an f32 scale per 128 columns",
+    R3D_PRIO_ATTN_DECODE, cAttnDecodeGhqH256G8I8Bs4, bs4_r3d_rad_attn_decode_ghq_h256_gqa8_i8, bs4_r3d_rad_attn_decode_ghq_h256_gqa8_i8_scratch, nullptr, nullptr, r3d_shape_attn_paged_ghq_i8),
 
 ROW_DEV_NOTUNE("mla_project_bf16", "mla_project", "attn",
     "per-head absorbed MLA projections",
@@ -2707,6 +2811,52 @@ ROW_DEV("ar_gather_hc_write_4rank", "ar_gather_hc_write", "norm",
     "exactly 4 ranks, all peer-accessible; exact wire only; n a multiple of 8, y unpitched and y_expert's pitch a multiple of 8, because both move as 16B words; top_k <= 64; the stream pitch a multiple of 8; hc 2..8; the wide one-shot's handshake and slots, on an instance keyed by its own M bound as ar_hc_write_4rank's is; the grid widened until a block's slot table fits in LDS, or the inverse table in the scratch where that would take more blocks than the reduction asks for; cudagraph-safe",
     "bf16 throughout; the gather's sums and narrows are moe_gather's (round-to-nearest-even, the shared arm's product rounded before the add), the sum in fp32 in ascending rank order and rounded to bf16 exactly as the four-rank exact all-reduce stores it, and the write in hc_write's arithmetic over that bf16 value -- byte-identical to the three kernels it replaces",
     R3D_PRIO_ONLY, cHaloArGatherHcWrite4, ROW(tHaloAr), nullptr, r3dh_rad_ar_hc_wide_init, r3dh_rad_ar_fini, r3dh_rad_ar_gather_hc_write_4rank, r3dh_rad_ar_gather_hc_write_scratch, nullptr, nullptr, nullptr, nullptr, r3d_fuse_ar_gather_hc_write),
+
+    ROW_DEV_NOTUNE("hc_enter_bf16", "hc_enter", "norm",
+        "hc identical copies of x into the wide residual stream",
+        "any M, any n, hc 2..8",
+        "bf16 in and out",
+        R3D_PRIO_ONLY, cR3dHcPlain, r3dh_rad_hc_enter, nullptr, nullptr, nullptr, nullptr, nullptr),
+    ROW_DEV_NOTUNE("hc_write_bf16", "hc_write", "norm",
+        "h[s] += inj[s] * y, in place on the unnormed stream",
+        "any M, any n, hc 2..8",
+        "bf16 throughout",
+        R3D_PRIO_ONLY, cR3dHcPlain, r3dh_rad_hc_write, nullptr, nullptr, nullptr, nullptr, nullptr),
+    ROW_DEV_NOTUNE("qsa_score_bf16", "qsa_score", "attn",
+        "the QSA indexer's block score: relu per (block, head), summed over heads, over 1/sqrt(n)",
+        "n a multiple of 32 up to 256, at most 8 heads, any block count and any M",
+        "bf16 queries and block keys, an i32 page-id table, f32 scores; a negative table entry scores -inf",
+        R3D_PRIO_ONLY, cR3dQsaScore, r3dh_rad_qsa_score, nullptr, nullptr, nullptr, nullptr, nullptr),
+    ROW_DEV_NOTUNE("hc_read_bf16", "hc_read", "norm",
+        "grouped rmsnorm, the low-rank read gate, the stream mean, the per-branch write gains, the fp8 twin of the block input",
+        "any M; n a multiple of 128 and at most 7552; hc 2..4; any lowrank; group 0 or 128",
+        "bf16 stream and mixing matrices, f32 gain, bf16 out, E4M3 + f32 scale for the optional twin",
+        R3D_PRIO_ONLY, cR3dHcReadBf16, r3dh_rad_hc_read, r3dh_rad_hc_read_scratch, nullptr, nullptr, nullptr),
+
+    ROW_DEV_NOTUNE("hc_write_read_e4m3", "hc_write_read", "norm",
+        "the previous connection's hc_write folded into hc_read_e4m3's first launch: one launch fewer a connection at decode",
+        "any M; n a multiple of 512 and at most 7552; hc 2..4; lowrank a multiple of 64 up to 512; group 0 or 128",
+        "as hc_read_e4m3, plus bf16 inj_prev",
+        R3D_PRIO_ONLY, cR3dHcReadE4m3, r3dh_rad_hc_write_read, r3dh_rad_hc_read_scratch,
+        r3d_rad_layout_hc_e4m3, r3d_rad_relayout_hc_e4m3, nullptr),
+
+    ROW_DEV_NOTUNE("hc_read_e4m3", "hc_read", "norm",
+        "hc_read with the two mixing matrices stored as E4M3 rows -- half their bytes, the largest weight stream a decode step reads after the experts",
+        "any M; n a multiple of 512 and at most 7552; hc 2..4; lowrank a multiple of 64 up to 512; group 0 or 128",
+        "bf16 stream, E4M3 mixing matrices with f32 scales in each row, f32 gain, bf16 out, E4M3 + f32 scale for the optional twin",
+        R3D_PRIO_ONLY, cR3dHcReadE4m3, r3dh_rad_hc_read, r3dh_rad_hc_read_scratch, r3d_rad_layout_hc_e4m3, r3d_rad_relayout_hc_e4m3, nullptr),
+
+    ROW_DEV_NOTUNE("mtp_enter_bf16", "mtp_enter", "norm",
+        "the MTP head's entry: two norms, a per-sub-stream fc and one broadcast fc",
+        "any M, n 128..5734, hc 2..4",
+        "bf16 activations and fc, f32 gains",
+        R3D_PRIO_ONLY, cR3dMtpEnterBf16, r3dh_rad_mtp_enter, r3dh_rad_mtp_enter_scratch, nullptr, nullptr, nullptr),
+
+    ROW_DEV_NOTUNE("mtp_enter_e4m3", "mtp_enter", "norm",
+        "the MTP head's entry with fc_hidden and fc_embedding stored as E4M3 rows",
+        "any M, n a multiple of 128 up to 5734, hc 2..4",
+        "bf16 activations, E4M3 fc rows with f32 128-column group scales, f32 gains",
+        R3D_PRIO_ONLY, cR3dMtpEnterE4m3, r3dh_rad_mtp_enter, r3dh_rad_mtp_enter_scratch, r3d_rad_layout_mtp_e4m3, r3d_rad_relayout_mtp_e4m3, nullptr),
 
 };
 #undef ROW_DEV_NOTUNE

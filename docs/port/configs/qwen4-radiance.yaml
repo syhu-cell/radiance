@@ -1,0 +1,17 @@
+# Qwen4-35B-A3B IQ4R-V4 on ONE 24 GB RX 7900 XTX (gfx1100, RDNA3), native binary (no docker)
+server: {host: 0.0.0.0, port: 8080, log: info, api-key-env: RADIANCE_API_KEY}
+memory:
+  gpu-headroom-mib: 512
+  host-headroom-mib: 2048
+models:
+  qwen4-35b-a3b-iq4r:
+    model: /path/to/qwen4-35b-a3b-iq4r-v4.rad
+    tp: 1
+    kv-cache-dtype: i8
+    max-num-seqs: 2
+    max-model-len: 327680
+    num-speculative-tokens: 2        # swept 0..4; 2 is the knee
+    prefix-cache-mib: 1024
+    ngram-placement: disk=/path/to/ngram   # the 19 GiB PLE table must stay on disk
+    kv-host-tokens: 344064
+    kv-resident: 65536               # swept 8192..131072; 65536 is the knee

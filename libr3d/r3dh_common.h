@@ -331,3 +331,14 @@ __host__ __device__ __forceinline__ uint32_t r3dh_cliff_rows(uint32_t rows, uint
     (void)waves;
     return rows;
 }
+
+/* `ldg` without the LDS round trip: the halo bodies ported into this library read global through
+ * it (halo_common.h's halo_ldg). The pointer must address global memory. */
+template <class T>
+__device__ __forceinline__ T r3dh_ldg(const T* p) {
+#if defined(__HIP_DEVICE_COMPILE__)
+    return *(__attribute__((address_space(1))) const T*)p;
+#else
+    return *p;
+#endif
+}
