@@ -43,6 +43,11 @@ tree of upstream tag **v2.6.0** (annotated tag `990440fd`, commit `63965a4e`, 20
 No upstream commit is modified in place: `main` carries the tree exactly as published, and the
 port lives on this branch, so `git diff main..gfx1100-port` is the complete change set.
 
+**History:** 1 330 commits — **1 325 from 74 upstream authors** and **5 from the port**.
+GitHub's Contributors page shows fewer (37) because most upstream authors commit with a
+`@noreply.codeberg.org` address it cannot link to an account. Per-author breakdown:
+[CONTRIBUTORS.md](CONTRIBUTORS.md).
+
 ## What was missing
 
 First load against a Qwen4-35B-A3B container fails with `no loaded kernel plugin declares op
