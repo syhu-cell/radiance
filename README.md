@@ -1,3 +1,10 @@
+> **This branch is the RDNA3 (gfx1100) port.** The tree is upstream Radiance 2.6.0 with the
+> RDNA3 kernels filled in — everything outside `libr3d/` and `docs/port/` is unchanged.
+> Start at **[docs/port/README.md](docs/port/README.md)** for what changed, how to build and the
+> measured numbers, or **[docs/port/QUICKSTART.md](docs/port/QUICKSTART.md)** to go from zero.
+> Upstream (RDNA4 default) is the `main` branch; the original README follows below.
+>
+> *Qwen4-35B-A3B on one RX 7900 XTX: 300K prefill 5 636 tok/s, 300K decode 136–139 tok/s, 20.0 GiB VRAM, 320K context.*
 # radiance
 
 An inference server for AMD GPUs written in C++20 and HIP. It serves language and vision-language models, embeddings, rerankers, speech recognition, text-to-speech, music, image, video and 3D generation behind one process and one port.
