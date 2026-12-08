@@ -10,18 +10,21 @@ handful of kernels the RDNA3 library did not have. This repo carries those kerne
 
 | | Strata (previous stack, int8 KV) | **Radiance + these kernels** |
 |---|---:|---:|
-| 300K prefill | 3 764 tok/s | **5 636 tok/s** (+50%) |
-| 300K decode | 52.6 tok/s | **136–139 tok/s** (+160%) |
-| 136K decode | — | 163 tok/s |
-| 4K decode | — | 179 tok/s |
-| 27K prefill / decode | — | 7 040 / 181 tok/s |
+| 300K prefill | 3 764 tok/s | **5 715 tok/s** (+52%) |
+| 300K decode | 52.6 tok/s | **139.3 tok/s** (+165%) |
+| 241K prefill | — | 5 431 tok/s |
+| 50K decode | — | 146 tok/s |
+| 33K decode | — | 178 tok/s |
+| 4K decode | — | 187 tok/s |
 | VRAM | 24 GiB | **20.0 GiB** |
 | context | 327 680 | 327 680 |
 
-Measured on Ubuntu 24.04, ROCm 10.2, `gfx1100`; decode figures are engine-reported tokens/s,
-single stream, `num-speculative-tokens: 2`. Strata figures come from the same container
-geometry with its own engine (`--kv int8`), so they are the honest same-basis comparison:
-with int8 KV Strata's decode is 52.6, not the 104 its q4_0 default reaches.
+Measured on Ubuntu 24.04, ROCm 10.2, `gfx1100`, `num-speculative-tokens: 2`, single stream.
+The Radiance column is the engine's own `timings` object from the live service
+(`prompt_per_second`, `predicted_per_second`), 2026-12-08: the 305 172-token run was cold
+(`cache_n 0`) and prefilled in 53.4 s, draft acceptance 59–66%. Strata figures come from the
+same container geometry with its own engine (`--kv int8`), so they are the honest same-basis
+comparison: with int8 KV Strata's decode is 52.6, not the 104 its q4_0 default reaches.
 
 ## Provenance
 
@@ -47,6 +50,20 @@ port lives on this branch, so `git diff main..gfx1100-port` is the complete chan
 GitHub's Contributors page shows fewer (37) because most upstream authors commit with a
 `@noreply.codeberg.org` address it cannot link to an account. Per-author breakdown:
 [CONTRIBUTORS.md](CONTRIBUTORS.md).
+
+### Latest live run (2026-12-08)
+
+One cold 305K prompt and three warm ones, straight off the running service:
+
+| prompt tokens | cache | prefill | ttft | decode | acceptance |
+|---:|---:|---:|---:|---:|---:|
+| 5 575 | 0 | **7 391 tok/s** | 0.8 s | **187.1 tok/s** | 62% |
+| 33 383 | 4 096 | 6 929 tok/s | 4.8 s | 178.5 tok/s | 62% |
+| 241 072 | 67 584 | 5 431 tok/s | 44.4 s | — | — |
+| **305 172** | **0** | **5 715 tok/s** | **53.4 s** | **139.3 tok/s** | 59% |
+
+The 305K row is the clean number: no prefix cache, no warm KV. Acceptance at long context
+(59%) is lower than at 4K (62–70%), which is where the remaining decode headroom sits.
 
 ## What was missing
 
