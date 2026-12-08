@@ -1,0 +1,21 @@
+# Serving several long sessions at once: 4 x 320K with a warm prefix cache.
+# Measured on one RX 7900 XTX 24 GB (gfx1100), i8 KV, RADIANCE_PROFILE_EVERY off.
+# See docs/port/SERVING.md for the numbers behind these values.
+server: {host: 0.0.0.0, port: 8080, log: info, api-key-env: RADIANCE_API_KEY}
+memory:
+  gpu-headroom-mib: 512
+  host-headroom-mib: 2048
+models:
+  qwen4-35b-a3b-iq4r:
+    model: /path/to/qwen4-35b-a3b-iq4r-v4.rad
+    tp: 1
+    kv-cache-dtype: i8
+    max-num-seqs: 4
+    max-model-len: 327680
+    num-speculative-tokens: 2        # swept 0..6; 2 is the knee
+    kv-host-tokens: 1310720          # 4 x 320K of host mirror, ~14.7 GB RAM
+    kv-resident: 131072              # largest ring that still fits beside the experts
+    prefix-cache-mib: 10240
+    checkpoint-slots: 288            # `auto` stops at 1/8 of RAM (~44)
+    checkpoint-dtype: bf16           # 62.5 -> 32.5 MiB per slot
+    ngram-placement: disk=/path/to/ngram   # the 19 GiB PLE table must stay on disk

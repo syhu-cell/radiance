@@ -17,6 +17,7 @@ Branch layout:
 | `docs/port/README.md` | overview, results, build and run instructions |
 | `docs/port/PATCHES.md` | per-file change list |
 | `docs/port/CONTRIBUTORS.md` | upstream authors (1 325 commits) vs the port (5 commits) |
+| `docs/port/SERVING.md` | concurrency, prefix cache, vision — measured on the reference box |
 | `docs/port/PORTING-AND-TUNING.md` | full porting and tuning log |
 | `docs/port/article-zh.md` | write-up (Chinese) |
 | `docs/port/configs/` | validated 320K configuration |

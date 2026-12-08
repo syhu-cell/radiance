@@ -11,7 +11,7 @@ handful of kernels the RDNA3 library did not have. This repo carries those kerne
 | | Strata (previous stack, int8 KV) | **Radiance + these kernels** |
 |---|---:|---:|
 | 300K prefill | 3 764 tok/s | **5 715 tok/s** (+52%) |
-| 300K decode | 52.6 tok/s | **139.3 tok/s** (+165%) |
+| 300K decode | 52.6 tok/s | **139–165 tok/s** (+165~215%) |
 | 241K prefill | — | 5 431 tok/s |
 | 50K decode | — | 146 tok/s |
 | 33K decode | — | 178 tok/s |
@@ -64,6 +64,19 @@ One cold 305K prompt and three warm ones, straight off the running service:
 
 The 305K row is the clean number: no prefix cache, no warm KV. Acceptance at long context
 (59%) is lower than at 4K (62–70%), which is where the remaining decode headroom sits.
+
+## Serving it
+
+`docs/port/SERVING.md` covers the operational side, measured on the reference box:
+
+- **Long context:** a 305K prompt prefills in 53 s (~5 750 tok/s); the same prompt again
+  answers with a **0.18 s** first token (305 152 tokens restored from the prefix cache, 294×).
+- **Concurrency:** 1/2/4 streams give 168 / 279 / **445** tok/s aggregate at 14K context;
+  per-stream decode falls 168 → 111 tok/s, and prefill queues (ttft 1.9 s → 4–9 s).
+- **Vision:** image input works with `RAD_WITH_FFMPEG=ON`; cost is ~1 token per 32×32 pixels
+  (774 tokens for 1024×768), prefilled at the same rate as text.
+- **4×320K shape:** only fits because KV is streamed — 2.92 GB of VRAM KV instead of ~14.7 GB.
+  The reference config is `configs/qwen4-radiance-4up.yaml`.
 
 ## What was missing
 
