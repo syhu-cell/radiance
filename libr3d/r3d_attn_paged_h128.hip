@@ -345,6 +345,7 @@ struct Args {
     int bt_rs;   /* the block table row pitch, in entries: the tensor's own stride */
     int bt_cs;   /* its column stride: 1 for every dense table the engine builds */
     int n_seq, q_len, rows, n_head, kv_heads, causal, window, jcap, splits, q16, waves;
+    int kv_i8;                       /* the int8 cache: 2*hd codes then two f16 scales a slot */
     float scale;
     DevRec* trace_buf;               /* RAD_R3D_TRACE: one record slot in a hipMalloc buffer, which
                                        * the engine process reads back reliably, unlike a dlopened
@@ -411,8 +412,28 @@ __device__ __forceinline__ int seq_of_row(const Args& A, int r)
  * eight f16 pairs, descaled on the way. A code is exact in f16, so a power-of-two descale (every
  * real cache scale) costs a multiply and no rounding; a general descale is rounded once, toward
  * zero by the packing instruction, where the reference keeps f32. The bf16 path has no descale. */
-__device__ __forceinline__ void codes16_to_f16x8(const uint8_t* p, float s, uint32_t* w)
+__device__ __forceinline__ void codes16_to_f16x8(const uint8_t* p, float s, uint32_t* w,
+                                                bool i8 = false)
 {
+    if (i8) {
+        /* A slot's int8 row is 2 * head_dim + 4 bytes, so only 4-byte alignment holds: four scalar
+         * loads, where a 16-byte load at an odd slot would return garbage on this hardware. */
+        const __attribute__((address_space(1))) uint32_t* q =
+            (const __attribute__((address_space(1))) uint32_t*)(const void*)p;
+        const uint32_t d[4] = { q[0], q[1], q[2], q[3] };
+        /* The int8 cache: a byte is the code itself (symmetric; the scale carries the range), so a
+         * sign extension and a multiply rather than the E4M3 table. */
+#pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            const float a0 = (float)(int)(int8_t)(d[j] & 0xffu) * s;
+            const float a1 = (float)(int)(int8_t)((d[j] >> 8) & 0xffu) * s;
+            const float a2 = (float)(int)(int8_t)((d[j] >> 16) & 0xffu) * s;
+            const float a3 = (float)(int)(int8_t)(d[j] >> 24) * s;
+            w[j * 2] = f16x2_pack(a0, a1);
+            w[j * 2 + 1] = f16x2_pack(a2, a3);
+        }
+        return;
+    }
     const r3d_u32x4 c = *(const __attribute__((address_space(1))) r3d_u32x4*)(const void*)p;
     const uint32_t d[4] = { c.x, c.y, c.z, c.w };
 #pragma unroll
@@ -466,8 +487,16 @@ __device__ __forceinline__ void stage(Args const& A, uint32_t* sK, uint32_t* sV,
         uint32_t* dv = sV + slot * kPitch + c / 2;
         (void)v0; (void)dv;                                     /* unread when WITHV is false */
         if constexpr (FP8) {                                    /* codes: element and byte agree */
-            codes16_to_f16x8(A.kv8 + k0, kds, dk);
-            if constexpr (WITHV) codes16_to_f16x8(A.kv8 + v0, vds, dv);
+            if (A.kv_i8) {
+                /* The int8 cache carries its own two f16 scales at the end of the slot's row (2 *
+                 * head_dim codes, then k and v), so the scale is the slot's, not the descriptor's. */
+                const uint16_t* sc = (const uint16_t*)(A.kv8 + k0 - c + 2 * kHeadDim);
+                codes16_to_f16x8(A.kv8 + k0, f16_to_f32(sc[0]), dk, true);
+                if constexpr (WITHV) codes16_to_f16x8(A.kv8 + v0, f16_to_f32(sc[1]), dv, true);
+            } else {
+                codes16_to_f16x8(A.kv8 + k0, kds, dk);
+                if constexpr (WITHV) codes16_to_f16x8(A.kv8 + v0, vds, dv);
+            }
         } else {
             const r3d_u32x4 ka =
                 *(const __attribute__((address_space(1))) r3d_u32x4*)(const void*)(A.kv + k0);
@@ -907,7 +936,7 @@ int fill(Args& A, long q, long kv, long bt, long seqused, long k_desc, long v_de
     if (gqa != 1 && gqa != 2 && gqa != 4 && gqa != 8) return -2;    /* the wave split is a shift */
     if (n_head % gqa) return -2;
     if (window < 0 || max_ctx < 1) return -2;
-    if (kv_dt != RAD_BF16 && kv_dt != RAD_F8E4M3) return -1;        /* RAD_E_DTYPE */
+    if (kv_dt != RAD_BF16 && kv_dt != RAD_F8E4M3 && kv_dt != RAD_I8) return -1;  /* RAD_E_DTYPE */
     if (!q || !kv || !bt || !seqused) return -1;
 
     const int kv_heads = n_head / gqa;
@@ -922,7 +951,8 @@ int fill(Args& A, long q, long kv, long bt, long seqused, long k_desc, long v_de
 
     A.q = (const uint16_t*)(uintptr_t)q;
     A.kv = kv_dt == RAD_BF16 ? (const uint16_t*)(uintptr_t)kv : nullptr;
-    A.kv8 = kv_dt == RAD_F8E4M3 ? (const uint8_t*)(uintptr_t)kv : nullptr;
+    A.kv8 = (kv_dt == RAD_F8E4M3 || kv_dt == RAD_I8) ? (const uint8_t*)(uintptr_t)kv : nullptr;
+      A.kv_i8 = kv_dt == RAD_I8;
     A.bt = (const int*)(uintptr_t)bt;
     A.su = (const int*)(uintptr_t)seqused;
     A.cu = (const int*)(uintptr_t)cu;
@@ -930,7 +960,7 @@ int fill(Args& A, long q, long kv, long bt, long seqused, long k_desc, long v_de
     A.vds = (const float*)(uintptr_t)v_desc;
     /* The dense cache: a slot's K is 128 elements, V the 128 after it. Every stride has to fit the
      * 32-bit form the kernel's addressing uses. */
-    A.so = 2 * kHeadDim;
+    A.so = (kv_dt == RAD_I8) ? 2 * kHeadDim + 4 : 2 * kHeadDim;
     A.sh = block_size * A.so;
     A.sb = kv_heads * A.sh;
     A.sd = 1;
@@ -1494,9 +1524,10 @@ int attn_shim(const RadArgs* a, RadStream s, bool decode)
      * "bf16 f16" requires it. */
     if (Q->dtype != RAD_BF16) return R3D_NO(RAD_E_DTYPE);
     if (O->dtype != Q->dtype) return R3D_NO(RAD_E_DTYPE);
-    if (KV->dtype != RAD_BF16 && KV->dtype != RAD_F8E4M3) return R3D_NO(RAD_E_DTYPE);
+    if (KV->dtype != RAD_BF16 && KV->dtype != RAD_F8E4M3 && KV->dtype != RAD_I8)
+          return R3D_NO(RAD_E_DTYPE);
     if (BT->dtype != RAD_I32 || SU->dtype != RAD_I32) return R3D_NO(RAD_E_DTYPE);
-    const bool quant = KV->dtype == RAD_F8E4M3;
+    const bool quant = KV->dtype == RAD_F8E4M3 || KV->dtype == RAD_I8;
     /* A quantised cache without descale planes has scale 1.0. The reference reads the planes only
      * when present:
      *   const float kds = kdes ? ldt(kdes, s * kv_heads + kh) : 1.0f;
@@ -1517,7 +1548,8 @@ int attn_shim(const RadArgs* a, RadStream s, bool decode)
     if (r3d_dim(KV, 1) != kv_heads) return R3D_NO(RAD_E_SHAPE);
     /* The slot stride is hardcoded to 2 * kHeadDim in fill() (K then V in one slot), so a
      * wider-last-dim cache would be read at the wrong stride: exact, not a lower bound. */
-    if (r3d_dim(KV, 3) != 2 * kHeadDim) return R3D_NO(RAD_E_SHAPE);
+    if (r3d_dim(KV, 3) != (KV->dtype == RAD_I8 ? 2 * kHeadDim + 4 : 2 * kHeadDim))
+          return R3D_NO(RAD_E_SHAPE);
     const long long nb = r3d_dim(KV, 0);
     const int max_ctx = (int)(nb * block_size);
     const int max_blocks = (int)((max_ctx + block_size - 1) / block_size);

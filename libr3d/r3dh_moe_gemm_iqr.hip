@@ -613,7 +613,12 @@ int launch_form(const Launch& g, RadStream stream) {
      * a wide K (eight 128-K blocks and up) under kOneWaveMinRows routed rows is shared between
      * four waves a tile, and a narrow one between kTwoTileMinRows and kTwoTileMaxRows rows gives a
      * wave two tiles in turn and a block eight. */
-    const bool wide_k = g.nkb >= 8u && (g.T < kOneWaveMinRows || (g.N / 16u) % 4u);
+    /* R3D_MOEIQR_WIDE=0/1 forces the wide-K form either way: the decode launch picks it for our
+     * shape, and the point of the switch is to measure what it costs against the four-tile form. */
+    static const int wide_force = [] { const char* e = std::getenv("R3D_MOEIQR_WIDE");
+                                       return e ? std::atoi(e) : -1; }();
+    const bool wide_k = wide_force >= 0 ? (wide_force != 0)
+                       : (g.nkb >= 8u && (g.T < kOneWaveMinRows || (g.N / 16u) % 4u));
     const bool two = !wide_k && g.nkb < 8u && g.N % (16u * 8u) == 0u &&
                      g.T >= kTwoTileMinRows && g.T <= kTwoTileMaxRows;
     if (g.map)                     R3DH_MOEIQR_GO(1u, 4u, true, kMapTiles, 1u);

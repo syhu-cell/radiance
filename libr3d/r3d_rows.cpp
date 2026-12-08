@@ -1158,6 +1158,11 @@ static const RadConstraint cAttnFp8Decode[]   = { C_IN("q_dtype", "bf16"),
 static const RadConstraint cAttnFp8Prefill[]  = { C_IN("q_dtype", "bf16"),
                                                   C_IN("kv_dtype", "fp8_e4m3"),
                                                   C_EQ("head_dim", 128), C_GE("q_len", 17) };
+/* The int8 cache at head_dim 128 (the DFlash2 drafter's windowed attention): the h128 decode
+ * kernel's third cache form, 2 * head_dim codes and two f16 scales a slot. */
+static const RadConstraint cAttnI8Decode[]    = { C_IN("q_dtype", "bf16"),
+                                                C_IN("kv_dtype", "i8"),
+                                                C_EQ("head_dim", 128), C_LE("q_len", 16) };
 
 /* `row_topk` is banded on dtype, so it has two rows. The candidate stages are banded on `n_cand`,
  * capped at the kernel's ceiling: five f32 arrays of n_cand in LDS is 20 KiB of the 64 KiB, and the
@@ -2276,6 +2281,15 @@ ROW_DEV_NOTUNE("attn_paged_fp8_decode", "attn_paged", "attn",
     "head_dim 128; q_len <= 16; a 16-code chunk is the aligned 16-byte unit -- eight codes are 8 bytes and a 16-byte load at a slot's odd half returns garbage; the descale multiplies into the f16 tile, exact for a power-of-two scale inside f16's range",
     "bf16 q and out, fp8_e4m3 cache, i32 block_table and seqused, f32 k_descale and v_descale optional (absent is scale 1.0)",
     R3D_PRIO_ATTN_DECODE, cAttnFp8Decode, r3d_rad_attn_decode_h128, attn_scratch, nullptr, nullptr, r3d_shape_attn_paged),
+
+ROW_DEV_NOTUNE("attn_decode_h128_i8", "attn_paged", "attn",
+    "paged attention over the int8 cache (2 * head_dim codes and two f16 scales a slot): the "
+    "drafter's windowed decode",
+    "head_dim 128; q_len <= 16; the fp8 decode's walk with the int8 row's own scales; a slot's row "
+    "is 4-byte aligned only, so the codes are read four dwords at a time",
+    "bf16 q and out, int8 cache, i32 block_table and seqused; the two f16 scales ride the slot",
+    R3D_PRIO_ATTN_DECODE, cAttnI8Decode, r3d_rad_attn_decode_h128, attn_scratch, nullptr, nullptr,
+    r3d_shape_attn_paged),
 
 ROW_DEV_NOTUNE("attn_paged_fp8_prefill", "attn_paged", "attn",
     "the E4M3 cache over a 16-token query tile",

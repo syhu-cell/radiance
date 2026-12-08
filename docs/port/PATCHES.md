@@ -11,7 +11,9 @@ Overlay onto a clean Radiance 2.6.0 tree (or just use branch `gfx1100-port`).
 | `libr3d/r3d_fp8_layout.cpp` | new | layout hooks for joined-E4M3 planes (`layout_hc_e4m3` etc.) |
 | `libr3d/r3d_attn_bs4_decode.hip` | new | rename-include unit: 4-token page decode |
 | `libr3d/r3d_attn_bs4_prefill.hip` | new | rename-include unit: 4-token page prefill |
-| `libr3d/r3d_rows.cpp` | patched | rows + constraint arrays: `hc_enter`, `hc_write`, `qsa_score`, `hc_read`, `hc_write_read`, `mtp_enter`, five `bs4` attention rows |
+| `libr3d/r3d_attn_paged_h128.hip` | patched | third cache form for the h128 decode kernel: the **int8 cache** (`2*head_dim` codes + two f16 scales per slot), read four dwords at a time because a slot row is only 4-byte aligned |
+| `libr3d/r3d_rows.cpp` | patched | rows + constraint arrays: `hc_enter`, `hc_write`, `qsa_score`, `hc_read`, `hc_write_read`, `mtp_enter`, five `bs4` attention rows, and `attn_decode_h128_i8` (head_dim 128, q_len <= 16, kv i8) |
+| `libr3d/r3dh_moe_gemm_iqr.hip` | patched | `R3D_MOEIQR_WIDE=0/1` forces the wide-K MoE form either way, to measure what the decode launch costs against the four-tile form; unset keeps the original heuristic |
 | `libr3d/r3dh_common.h` | patched | `r3dh_ldg` helper (address_space(1)) |
 | `libr3d/CMakeLists.txt` | patched | new translation units in `R3D_UNITS` / `R3D_DECLARATION` |
 
@@ -30,3 +32,20 @@ Overlay onto a clean Radiance 2.6.0 tree (or just use branch `gfx1100-port`).
   `=0` still forces the separate `hc_write` + `hc_read` pair.
 - The fused row is byte-identical to the unfused one; the gain is one launch fewer per layer
   (~1.4% decode), not a change in arithmetic.
+
+## The drafter's int8 cache
+
+`attn_decode_h128_i8` exists so the DFlash2 drafter's windowed attention can use the trunk's int8
+cache instead of needing a bf16 second cache. It reuses the fp8 decode kernel's walk, swapping
+the E4M3 table for a sign-extend-and-multiply on the int8 code and reading the two f16 scales
+from the end of each slot row.
+
+Measured outcome on the reference box: DFlash2 starts and produces coherent output with the
+int8 cache, but it is **slower** than MTP (118–128 tok/s at 4K vs 165–183; 68.6 at 150K vs 165),
+because depth 7 is fixed in the container and each step verifies 7 drafts — 64 routed rows
+against MTP's 16. The kernel is kept because it is a capability the engine did not have, not
+because it is the faster path.
+
+Two experiments were reverted and are **not** in this tree: padding the h128 int8 cache row from
+260 to 272 bytes for 16-byte loads (no speed change at all), and two register-level MoE tweaks
+in `r3dh_iqr_dec.h` (byte-identical but neutral).
