@@ -53,6 +53,43 @@ cost 34% per stream and return **2.6×** the aggregate. Prefill does not paralle
 the four 14K prompts queue behind each other, and ttft goes from 1.9 s to 4–9 s. If first-token
 latency at concurrency matters, batch short prompts rather than long ones.
 
+## Four streams at 200K each
+
+The shape that matters for a team: four independent ~200K prompts in flight at once, on the
+4 x 327 680 deployment.
+
+### Cold (nothing cached)
+
+| stream | prompt | ttft | decode | acceptance |
+|---:|---:|---:|---:|---:|
+| 0 | 200 146 | 147.2 s | 101.4 tok/s | 77% |
+| 1 | 200 146 | 147.5 s | 108.9 tok/s | 57% |
+| 2 | 200 146 | 64.9 s | 71.9 tok/s | 68% |
+| 3 | 200 146 | 106.1 s | 90.3 tok/s | 68% |
+
+Wall clock for all four: **149.4 s**. Decode aggregate **372 tok/s** (93 per stream).
+
+The interesting number is the ttft: 65 s for the first, 147 s for the last. **Prefill does not
+run in parallel** — the four prompts are worked through one at a time, so four 200K prompts cost
+about four single-prompt prefills (4 x ~37 s of work spread over 149 s of wall clock). Aggregate
+prefill throughput is unchanged at ~5 400 tok/s; what you lose is latency, not throughput. If
+you need four long documents ingested quickly, they will not overlap; if you need throughput,
+you already have it.
+
+### Warm (same four prompts again)
+
+| stream | cached | ttft | decode | wall |
+|---:|---:|---:|---:|---:|
+| 0 | 198 656 | 3.00 s | 138.6 tok/s | 4.6 s |
+| 1 | 198 656 | 2.07 s | 86.1 tok/s | 4.2 s |
+| 2 | 198 656 | **0.32 s** | 52.0 tok/s | 3.5 s |
+| 3 | 198 656 | 0.81 s | 82.5 tok/s | 3.0 s |
+
+All four sessions restored **198 656 of 200 146 tokens (99.3%)** from the snapshot pool — that is
+288 bf16 slots doing their job. Wall clock drops from 149 s to 3–5 s, and decode still aggregates
+359 tok/s while four snapshots are being pulled in. This is the case the slot count was bought
+for, and it holds under concurrency, not just for one session.
+
 ## Vision
 
 Image input works through the OpenAI-style content parts; `RAD_WITH_FFMPEG=ON` is required at

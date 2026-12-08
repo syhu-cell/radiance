@@ -73,6 +73,9 @@ The 305K row is the clean number: no prefix cache, no warm KV. Acceptance at lon
   answers with a **0.18 s** first token (305 152 tokens restored from the prefix cache, 294×).
 - **Concurrency:** 1/2/4 streams give 168 / 279 / **445** tok/s aggregate at 14K context;
   per-stream decode falls 168 → 111 tok/s, and prefill queues (ttft 1.9 s → 4–9 s).
+- **Four 200K streams:** cold, 149 s wall (ttft 65–147 s — prefill runs one prompt at a time),
+  decode **372 tok/s** aggregate; warm, ttft **0.3–3.0 s** with 99.3% of every prompt restored
+  from the snapshot pool, decode 359 tok/s aggregate.
 - **Vision:** image input works with `RAD_WITH_FFMPEG=ON`; cost is ~1 token per 32×32 pixels
   (774 tokens for 1024×768), prefilled at the same rate as text.
 - **4×320K shape:** only fits because KV is streamed — 2.92 GB of VRAM KV instead of ~14.7 GB.
