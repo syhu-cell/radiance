@@ -1,4 +1,25 @@
-> **This branch is the RDNA3 (gfx1100) port.** The tree is upstream Radiance 2.6.0 with the
+# ⚠️ Superseded by upstream Radiance 2.7.0 — use that instead
+
+**Radiance 2.7.0 (2026-12-08) supports RDNA3 natively.** Its `libr3d` now declares what this
+branch had to add by hand: `hc_enter`, `hc_write`, `hc_read`, `hc_write_read`, `qsa_score`
+(16-row WMMA tiles), `mtp_enter`, plus 28 bf16-KV attention rows that cover the h256 / gqa 8 /
+block_size 4 geometry, and it is faster than the 2.6.0 base this port started from.
+
+```bash
+git clone https://codeberg.org/StillDeadcode/radiance   # or download tag v2.7.0
+```
+
+- Upstream repository: <https://codeberg.org/StillDeadcode/radiance>
+- Release tag: <https://codeberg.org/StillDeadcode/radiance/releases/tag/v2.7.0>
+
+**Do not start new work on this branch.** It is the 2.6.0-era port, kept as a record: the
+kernels, the tuning log, and the measurements that got a 7900 XTX from "cannot load this model"
+to 5 715 tok/s prefill and 139–165 tok/s decode at 320K. If you are running 2.6.0 and cannot
+move yet, the branch still builds; if you can move, move.
+
+---
+
+> **Historical note.** This branch is the RDNA3 (gfx1100) port of Radiance 2.6.0: the tree is upstream 2.6.0 with the
 > RDNA3 kernels filled in — everything outside `libr3d/` and `docs/port/` is unchanged.
 > **Cloned from** [codeberg.org/StillDeadcode/radiance](https://codeberg.org/StillDeadcode/radiance) at commit `9daa52a9` — upstream **v2.6.0** (tag commit `63965a4e`, 2026-12-05), Apache-2.0, (c) Deadcode and the radiance contributors. `main` is that tree unmodified; this branch is it plus the RDNA3 port.
 > **History:** 1 330 commits — 1 325 from 74 upstream authors, 5 from this port.

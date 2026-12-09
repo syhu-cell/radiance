@@ -1,5 +1,11 @@
 # Radiance on RDNA3 (gfx1100): Qwen4-35B-A3B port notes and kernels
 
+> **Superseded.** Upstream **Radiance 2.7.0** (2026-12-08) does RDNA3 natively — `libr3d` now
+> declares `hc_*`, `qsa_score` (WMMA), `mtp_enter` and 28 bf16-KV attention rows — and is faster.
+> Use <https://codeberg.org/StillDeadcode/radiance> (tag `v2.7.0`). This document describes the
+> 2.6.0-era port and is kept as a record.
+
+
 An overlay that makes [Radiance](https://codeberg.org/StillDeadcode/radiance) 2.6.0 serve
 **Qwen4-35B-A3B** on **AMD RDNA3** cards — validated on a single **RX 7900 XTX 24 GB
 (gfx1100)** — with a 320K context, i8 KV and KV streaming.
