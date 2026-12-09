@@ -44,13 +44,15 @@ tree of upstream tag **v2.6.0** (annotated tag `990440fd`, commit `63965a4e`, 20
 | project | Radiance — inference server for AMD GPUs, C++20 + HIP |
 | upstream | <https://codeberg.org/StillDeadcode/radiance> (Codeberg, not GitHub) |
 | version | 2.6.0 |
-| base commit | `9daa52a9` |
+| base commit | `9daa52a9` (upstream 2.6.0; `main` now tracks upstream 2.7.0) |
 | licence | Apache-2.0 — `LICENSE` and `NOTICE` are upstream's, unchanged |
 | copyright | Deadcode and the radiance contributors |
 | changes | `libr3d/` (12 files) and `docs/port/` only; the rest is upstream verbatim |
 
-No upstream commit is modified in place: `main` carries the tree exactly as published, and the
-port lives on this branch, so `git diff main..gfx1100-port` is the complete change set.
+No upstream commit is modified in place: `main` mirrors upstream as published, and the port lives
+on this branch. The branch was cut from upstream 2.6.0 (`9daa52a9`); `main` has since moved to
+2.7.0, which implements the same work natively — that is why this branch is superseded.
+`git diff 9daa52a9..gfx1100-port` is the complete change set of the port.
 
 **History:** 1 330 commits — **1 325 from 74 upstream authors** and **5 from the port**.
 GitHub's Contributors page shows fewer (37) because most upstream authors commit with a

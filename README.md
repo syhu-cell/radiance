@@ -21,15 +21,15 @@ move yet, the branch still builds; if you can move, move.
 
 > **Historical note.** This branch is the RDNA3 (gfx1100) port of Radiance 2.6.0: the tree is upstream 2.6.0 with the
 > RDNA3 kernels filled in — everything outside `libr3d/` and `docs/port/` is unchanged.
-> **Cloned from** [codeberg.org/StillDeadcode/radiance](https://codeberg.org/StillDeadcode/radiance) at commit `9daa52a9` — upstream **v2.6.0** (tag commit `63965a4e`, 2026-12-05), Apache-2.0, (c) Deadcode and the radiance contributors. `main` is that tree unmodified; this branch is it plus the RDNA3 port.
+> **Cloned from** [codeberg.org/StillDeadcode/radiance](https://codeberg.org/StillDeadcode/radiance) at commit `9daa52a9` — upstream **v2.6.0** (tag commit `63965a4e`, 2026-12-05), Apache-2.0, (c) Deadcode and the radiance contributors. `main` now tracks upstream at **2.7.0** (`d6be929d`); the port branch itself was built on upstream **2.6.0** (`9daa52a9`), which is where the work below happened.
 > **History:** 1 330 commits — 1 325 from 74 upstream authors, 5 from this port.
 > See [docs/port/CONTRIBUTORS.md](docs/port/CONTRIBUTORS.md) for the breakdown.
 >
 > Start at **[docs/port/README.md](docs/port/README.md)** for what changed, how to build and the
 > measured numbers, or **[docs/port/QUICKSTART.md](docs/port/QUICKSTART.md)** to go from zero.
-> Upstream (RDNA4 default) is the `main` branch; the original README follows below.
+> The `main` branch mirrors upstream (currently 2.7.0); the original README follows below.
 >
-> *Qwen4-35B-A3B on one RX 7900 XTX: 300K prefill 5 636 tok/s, 300K decode 136–139 tok/s, 20.0 GiB VRAM, 320K context.*
+> *Qwen4-35B-A3B on one RX 7900 XTX: 305K cold prefill 5 715 tok/s, 300K decode 139–165 tok/s, 20.0 GiB VRAM, 327 680 context.*
 # radiance
 
 An inference server for AMD GPUs written in C++20 and HIP. It serves language and vision-language models, embeddings, rerankers, speech recognition, text-to-speech, music, image, video and 3D generation behind one process and one port.
